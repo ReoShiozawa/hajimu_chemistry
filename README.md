@@ -2,7 +2,7 @@
 
 ## 公式パッケージの導入
 
-v0.1.0 は macOS arm64 向けです。はじむ v1.6.0 で検証しています。
+v0.1.1 の対象は macOS arm64、Linux x64（Ubuntu 24.04）、Windows x64（MSYS2 UCRT64）です。はじむ v1.6.0 を使用します。
 新しいプロジェクトでは最初に `nihongo pkg init` を実行します。
 
 ```sh
@@ -13,7 +13,7 @@ nihongo pkg add hajimu_chemistry
 以下のビルド手順はソースから開発する場合のものです。
 
 化学式の集計、反応式の係数決定、XYZ座標の幾何解析を行うはじむ用プラグイン。MIT。
-macOS arm64、Xcode Command Line Tools、Boost（ヘッダーのみ）で `make`。
+各OSの C++17 コンパイラと Boost（ヘッダーのみ。Ubuntu は libboost-dev、Windows は MSYS2 UCRT64 の boost）で `make`。
 別の場所のBoostは `make BOOST_PREFIX=/path/to/boost` と指定します。
 このディレクトリで `../../../jp/nihongo examples/quickstart.jp` を実行。テストは `make test HAJIMU=/path/to/nihongo`（Python 3使用）。
 
@@ -27,6 +27,9 @@ macOS arm64、Xcode Command Line Tools、Boost（ヘッダーのみ）で `make`
 水は 18.015 g/mol。最後の結果 [4,3,2] は左辺の順に続けて右辺の係数を表します。
 
 ## 組成
+
+Windows と Linux では Boost のヘッダーのみをビルド時に使用します
+（mingw-w64-ucrt-x86_64-boost または libboost-dev）。実行時の Boost は不要です。
 
 - 元素情報 / element(元素記号) → [原子番号,標準原子量]。118元素を認識。原子量は [CIAAW 2024 略表](https://ciaaw.org/abridged-atomic-weights.htm) の代表値を利用。未定義なら第2項が null で、質量が必要な計算は失敗します。区間や不確かさ、同位体組成の違いは扱いません。
 - 組成式 / hill_formula(式) → Hill順の分子式。原子数 / composition(式)、質量百分率 / mass_percent(式) → [元素記号,値] の配列。括弧 () と []、水和物の区切り · または . に対応。半角数字・中性式が対象で、電荷や分数係数は非対応。
