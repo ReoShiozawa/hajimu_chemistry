@@ -25,6 +25,59 @@ def reject(calls):
 
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)
+    demo=(root/"examples/workflow.jp").read_text(encoding="utf8")
+    assert run(demo.split("\n",1)[1])==["[0, 4, 16]", "[[Ar, 3, 0, 0]]", "1"]
+    result=run("""
+var xyz=[["C",9,3,2],["O",1,3,2]]
+var cell=[10,6,7]
+print(P["periodic_distance_matrix"](xyz,cell)==[[0,2],[2,0]])
+var pairs=P["periodic_neighbor_pairs"](xyz,2,cell)
+print(pairs==[[0,1,2]] and xyz[pairs[0][0]][0]=="C")
+print(P["wrap_xyz"]([["C",-21,6,9]],cell)==[["C",9,0,2]])
+var coords=[["C",1,0,0],["C",-1,0,0]]
+var moved=P["translate_xyz"](coords,[1,1,1])
+print(P["center_xyz"](moved)==coords)
+var rotated=P["rotate_xyz"](moved,[0,0,2],90,[1,1,1])
+print(abs(rotated[0][1]-1)<0.0000001 and abs(rotated[0][2]-2)<0.0000001)
+print(P["gyration_tensor"](coords)==[[1,0,0],[0,0,0],[0,0,0]])
+var inertia=P["inertia_tensor"](moved)
+print(inertia[0][0]==0 and abs(inertia[1][1]-2*P["element"]("C")[1])<0.0000001)
+var frames=P["unwrap_trajectory"]([xyz,[["C",1,3,2],["O",9,3,2]],xyz],cell)
+print(frames[1]==[["C",11,3,2],["O",-1,3,2]])
+print(P["mean_square_displacement"](frames)==[0,4,0])
+print(P["平均二乗変位"]([coords,moved])==[0,3])
+""")
+    assert result==["真"]*10,result
+    reject(['["軌跡連結"]([[["C",0,0,0]],[["C",5,0,0]]],[10,10,10])',
+            '["平均二乗変位"]([[["C",0,0,0]],[["O",1,0,0]]])',
+            '["慣性テンソル"]([["Og",1,2,3]])','["セル内移動"]([["H",0,0,0]],[1,0,1])',
+            '["座標回転"]([["C",0,0,0]],[0,0,0],40,[0,0,0])',
+            '["座標平行移動"]([["C",1,0,0]],[100000000,0,0])',
+            '["周期近接原子対"]([["C",0,0,0]],0,[1,1,1])',
+            '["周期距離行列"]([["C",0,0,0]],[1,1])'])
+    demo=(root/"examples/advanced.jp").read_text(encoding="utf8")
+    lines=run(demo.replace('取り込む "./hajimu_chemistry.hjp" として C','').replace('C[','P['))
+    assert len(lines)==3 and lines[2]=='[[0, 1, 1.16], [1, 2, 1.16]]',lines
+    result=run("""
+print(P["実験式"]("C6H12O6")=="CH2O")
+print(P["empirical_formula"]("Ca(OH)2")=="CaH2O2")
+var r=P["物質量収支"](["H2","O2"],["H2O"],[6,2])
+print(r==[[2,1,2],2,[1],[4,2],[2,0],[4]])
+print(P["reaction_moles"](["H2","O2"],["H2O"],[2,1])[2]==[0,1])
+print(P["reaction_moles"](["H2","O2"],["H2O"],[0,1])[5]==[0])
+var g=P["reaction_grams"](["H2","O2"],["H2O"],[4.032,40])
+print(abs(g[5][0]-36.03)<0.00000001)
+print(abs(g[4][1]-8.002)<0.00000001)
+var coords=[["O",0,0,0],["H",1,0,0],["H",0,1,0]]
+print(P["neighbor_pairs"](coords,1)==[[0,1,1],[0,2,1]])
+print(P["近接原子対"](coords,0.5)==[])
+print(P["distance_matrix"](coords)[1][2]==sqrt(2))
+""")
+    assert result==["真"]*10,result
+    reject(['["実験式"]("")','["reaction_moles"](["CaCO3"],["CaO","CO2"],[])',
+            '["質量収支"](["CaCO3"],["CaO","CO2"],[-1])',
+            '["reaction_grams"](["Og"],["Og"],[1])',
+            '["neighbor_pairs"]([["C",0,0,0]],0)','["距離行列"]([])'])
     result = run("""
 print(P["元素情報"]("Og"))
 print(P["element"]("Fe"))
@@ -61,6 +114,30 @@ print(P["周期距離"](firstFrame,0,1,[10,10,10])==1)
 print(P["periodic_distance"](secondFrame,0,1,[10,10,10])==1)
 """)==["真"]*4
     original=(work/"trace.xyz").read_bytes()
+    result=run("""
+var ref=[["C",0,0,0],["O",1,0,0],["N",0,2,0],["H",0,0,3]]
+var shifted=[["C",5,2,3],["O",5,3,3],["N",5,2,5],["H",8,2,3]]
+var mirror=[["C",0,0,0],["O",1,0,0],["N",0,2,0],["H",0,0,-3]]
+print(P["構造偏差"](ref,shifted)<0.000000001)
+var aligned=P["align_xyz"](ref,shifted)
+print(abs(aligned[3][3]-3)<0.000000001)
+print(P["構造重ね合わせ"](ref,shifted)==aligned)
+print(shifted[0][1]==5)
+print(P["aligned_rmsd"](ref,mirror)>0.1)
+print(P["aligned_rmsd"]([["H",0,0,0]],[["H",1,2,3]])==0)
+var a=[["H",-1,0,0],["H",1,0,0]]
+var b=[["H",0,2,0],["H",0,-2,0]]
+var f=P["軌跡揺らぎ"](a,[a,b])
+print(abs(f[0][1]-1)<0.000000001)
+print(abs(f[1][0]-0.5)<0.000000001)
+print(f==P["trajectory_fluctuations"](a,[a,b]))
+print(P["aligned_rmsd"](a,[["H",1,0,0],["H",-1,0,0]])<0.000000001)
+""")
+    assert result==["真"]*10,result
+    reject(['["aligned_rmsd"]([["H",0,0,0]],[["He",0,0,0]])',
+            '["構造重ね合わせ"]([["H",0,0,0]],[])',
+            '["軌跡揺らぎ"]([["C",1,1,1]],[])',
+            '["trajectory_fluctuations"]([["C",1,1,1]],[[["H",1,1,1]]])'])
     reject(['["read_xyz"]("joined.xyz")','["read_xyz"]("trace.xyz")','["軌跡読込"]("changed.xyz")',
             '["write_trajectory"]([[["C",0,0,0]],[["O",0,0,0]]],"trace.xyz")',
             '["periodic_distance"]([["H",0,0,0]],0,0,[0,1,1])'])

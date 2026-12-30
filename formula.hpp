@@ -2,6 +2,7 @@
 #include "weights.hpp"
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cctype>
+#include <numeric>
 
 using Counts=map<string,int64_t>;
 static const Element& lookup(const string& symbol){
@@ -102,6 +103,13 @@ static Value symbolInfo(int,Args a){
     return result;
 }
 static Value formula(int,Args a){return textValue(hill(atoms(a[0])));}
+static Value empirical(int,Args a){
+    auto counts=atoms(a[0]);
+    int64_t divisor=0;
+    for(const auto& entry:counts) divisor=std::gcd(divisor,entry.second);
+    for(auto& entry:counts) entry.second/=divisor;
+    return textValue(hill(counts));
+}
 static Value molar(int,Args a){return hajimu_number(molarMass(atoms(a[0])));}
 template<bool percent> static Value composition(int,Args a){
     auto counts=atoms(a[0]);
@@ -123,7 +131,7 @@ template<bool toGrams> static Value convertAmount(int,Args a){
 }
 
 // 元素保存の連立方程式を有理数で解く。自由度が1でない式に任意の係数を返さない。
-static Value balance(int,Args a){
+static vector<double> coefficients(Args a){
     using namespace boost::multiprecision;
     int left=len(a[0]),right=len(a[1]);
     check(left>0 && right>0 && left<=20 && right<=20,"左右各1〜20項の式が必要です");
@@ -171,7 +179,55 @@ static Value balance(int,Args a){
         check(x<=9007199254740991LL,"係数が数値精度を超えています");
         values.push_back(x.convert_to<double>());
     }
+    return values;
+}
+static Value numericRow(const vector<double>& row,size_t indexColumns=0){
+    auto result=hajimu_array();
+    for(size_t i=0;i<row.size();++i){
+        auto v=hajimu_number(row[i]);
+        v.is_integer=i<indexColumns;
+        hajimu_array_push(&result,v);
+    }
+    return result;
+}
+static Value balance(int,Args a){return numericRow(coefficients(a));}
+
+// 係数を共通の反応進行度（mol）に換算し、消費量・余剰量・理論生成量を返す。
+template<bool grams> static Value reaction(int,Args a){
+    auto coeff=coefficients(a);
+    int left=len(a[0]),right=len(a[1]);
+    check(len(a[2])==left,"反応物の順に量を1つずつ指定してください");
+    vector<double> units(coeff),amount(left),extent(left),limiting,consumed,remaining,products;
+    for(int i=0;i<left+right;++i){
+        if constexpr(grams){
+            const auto& formula=i<left?at(a[0],i):at(a[1],i-left);
+            units[i]*=molarMass(atoms(formula));
+        }
+        if(i<left){
+            amount[i]=num(at(a[2],i));
+            check(amount[i]>=0,"反応物の量は0以上です");
+            extent[i]=amount[i]/units[i];
+            check(!amount[i] || extent[i]>0,"量が小さすぎます");
+        }
+    }
+    double progress=*min_element(extent.begin(),extent.end());
+    for(int i=0;i<left;++i){
+        bool used=extent[i]-progress<=16*numeric_limits<double>::epsilon()*progress;
+        if(used) limiting.push_back(i);
+        double value=used?amount[i]:progress*units[i];
+        check(isfinite(value),"消費量が計算範囲外です");
+        consumed.push_back(value);
+        remaining.push_back(max(0.,amount[i]-value));
+    }
+    for(int i=left;i<left+right;++i){
+        double value=progress*units[i];
+        check(isfinite(value),"生成量が計算範囲外です");
+        products.push_back(value);
+    }
     auto out=hajimu_array();
-    for(double x:values) hajimu_array_push(&out,hajimu_number(x));
+    hajimu_array_push(&out,numericRow(coeff));
+    hajimu_array_push(&out,hajimu_number(progress));
+    hajimu_array_push(&out,numericRow(limiting,limiting.size()));
+    for(auto row:{&consumed,&remaining,&products}) hajimu_array_push(&out,numericRow(*row));
     return out;
 }

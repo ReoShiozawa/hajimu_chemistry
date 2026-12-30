@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "hajimu_chemistry",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "化学式、化学量論と分子構造データの解析",
   "author": "Reo Shiozawa",
   "license": "MIT",

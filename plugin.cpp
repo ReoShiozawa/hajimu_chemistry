@@ -114,20 +114,53 @@ static Point sub(Point a,const Point& b){
 static double dot3(const Point& a,const Point& b){
     return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 }
+static Point readPoint(const Value& v){
+    check(len(v)==3,"3つの成分を指定してください");
+    return {num(at(v,0)),num(at(v,1)),num(at(v,2))};
+}
+static Point cellSides(const Value& v){
+    auto sides=readPoint(v);
+    for(double side:sides) check(side>0,"直交セルの辺長は正数です");
+    return sides;
+}
+static Point minimumImage(Point delta,const Point& sides){
+    for(int k=0;k<3;++k) delta[k]=remainder(delta[k],sides[k]);
+    return delta;
+}
+template<bool neighbors> static Value pairDistances(int argc,Args a){
+    auto g=geometry(a[0]);
+    bool periodicCell=argc==(neighbors?3:2);
+    Point sides=periodicCell?cellSides(a[argc-1]):Point{};
+    size_t n=g.size();
+    double radius=neighbors?num(a[1]):0;
+    check(!neighbors || radius>0,"距離の上限は正数です");
+    check(n<=(neighbors?4096:1000),neighbors?"近接対は4096原子までです":"距離行列は1000原子までです");
+    vector<vector<double>> rows;
+    if constexpr(!neighbors) rows.assign(n,vector<double>(n));
+    for(size_t i=0;i<n;++i) for(size_t j=i+1;j<n;++j){
+        auto d=sub(g[i].xyz,g[j].xyz);
+        if(periodicCell) d=minimumImage(d,sides);
+        double distance=periodicCell?hypot(d[0],d[1],d[2]):sqrt(dot3(d,d));
+        if constexpr(neighbors){
+            if(distance>radius) continue;
+            check(rows.size()<100000,"10万対を超えます。距離の上限を小さくしてください");
+            rows.push_back({double(i),double(j),distance});
+        }else rows[i][j]=rows[j][i]=distance;
+    }
+    auto out=hajimu_array();
+    for(auto& row:rows) hajimu_array_push(&out,numericRow(row,neighbors?2:0));
+    return out;
+}
 static Value periodic(int,Args a){
     auto g=geometry(a[0]);
     auto delta=sub(g[integer(a[1],0,g.size()-1)].xyz,g[integer(a[2],0,g.size()-1)].xyz);
-    check(len(a[3])==3,"直交セルの辺長を3つ指定してください");
-    for(int i=0;i<3;++i){
-        double side=num(at(a[3],i));
-        check(side>0,"セルの辺長は正数です");
-        delta[i]=remainder(delta[i],side);
-    }
+    delta=minimumImage(delta,cellSides(a[3]));
     return hajimu_number(hypot(delta[0],delta[1],delta[2]));
 }
 static Point cross3(const Point& a,const Point& b){
     return {a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};
 }
+#include "alignment.hpp"
 static Point unit(Point a){
     double d=sqrt(dot3(a,a));
     check(d>1e-14,"重なった点や一直線の点では角度を定義できません");
@@ -154,8 +187,7 @@ static Value xyzFormula(int,Args a){
     for(auto& atom:geometry(a[0])) ++counts[atom.symbol];
     return textValue(hill(counts));
 }
-template<bool gyration> static Value center(int,Args a){
-    auto g=geometry(a[0]);
+static pair<Point,double> massCenter(const Geometry& g){
     Point origin{};
     double total=0;
     for(auto& atom:g){
@@ -164,6 +196,12 @@ template<bool gyration> static Value center(int,Args a){
         total+=m;
     }
     for(auto& v:origin) v/=total;
+    return {origin,total};
+}
+#include "motion.hpp"
+template<bool gyration> static Value center(int,Args a){
+    auto g=geometry(a[0]);
+    auto [origin,total]=massCenter(g);
     if(!gyration) return vectorValue(origin);
     double spread=0;
     for(auto& atom:g){
@@ -202,6 +240,9 @@ static Value descriptors(int,Args a){
 }
 PLUGIN("hajimu_chemistry",
        API("元素情報","element",symbolInfo,1),API("組成式","hill_formula",formula,1),
+       API("実験式","empirical_formula",empirical,1),
+       API("物質量収支","reaction_moles",reaction<false>,3),API("質量収支","reaction_grams",reaction<true>,3),
+       API("距離行列","distance_matrix",pairDistances<false>,1),API("近接原子対","neighbor_pairs",pairDistances<true>,2),
        API("原子数","composition",composition<false>,1),API("質量百分率","mass_percent",composition<true>,1),
        API("モル質量","molar_mass",molar,1),API("物質量","moles",convertAmount<false>,2),
        API("質量","grams",convertAmount<true>,2),API("反応係数","balance",balance,2),
@@ -209,6 +250,19 @@ PLUGIN("hajimu_chemistry",
        API("座標読込","read_xyz",readXYZ<false>,1),API("座標保存","write_xyz",writeXYZ<false>,2),
        API("軌跡読込","read_trajectory",readXYZ<true>,1),API("軌跡保存","write_trajectory",writeXYZ<true>,2),
        API("周期距離","periodic_distance",periodic,4),
+       API("周期距離行列","periodic_distance_matrix",pairDistances<false>,2),
+       API("周期近接原子対","periodic_neighbor_pairs",pairDistances<true>,3),
+       API("セル内移動","wrap_xyz",wrapXYZ,2),
+       API("軌跡連結","unwrap_trajectory",trajectoryMotion<true>,2),
+       API("平均二乗変位","mean_square_displacement",trajectoryMotion<false>,1),
+       API("座標平行移動","translate_xyz",transformXYZ,2),
+       API("座標回転","rotate_xyz",transformXYZ,4),
+       API("重心移動","center_xyz",transformXYZ,1),
+       API("慣性テンソル","inertia_tensor",shapeTensor<true>,1),
+       API("回転半径テンソル","gyration_tensor",shapeTensor<false>,1),
+       API("構造重ね合わせ","align_xyz",alignment::fit<true>,2),
+       API("構造偏差","aligned_rmsd",alignment::fit<false>,2),
+       API("軌跡揺らぎ","trajectory_fluctuations",alignment::trajectory,2),
        API("分子式","xyz_formula",xyzFormula,1),API("重心","center_of_mass",center<false>,1),
        API("慣性半径","radius_of_gyration",center<true>,1),API("原子間距離","distance",measure,3),
        API("結合角","angle",measure,4),API("二面角","dihedral",measure,5))
